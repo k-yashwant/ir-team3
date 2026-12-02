@@ -25,3 +25,5 @@ cache/
 .DS_Store
 .vscode/
 .idea/
+
+notebooks/run_pipeline.py

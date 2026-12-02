@@ -43,14 +43,21 @@ Download `Topic 2/English/` from the course Google Drive and place it at `ir-tea
 
 ## 3. What's Done So Far
 - Repo structure, `.gitignore`, `requirements.txt`, `evaluate_t3.py`, and `README.md` are set up.
-- **TF-IDF + Logistic Regression Baseline** implemented in `src/baseline_tfidf_logreg.py` and verified with `evaluate_t3.py`:
+- **TF-IDF + Logistic Regression Baseline** (`src/baseline_tfidf_logreg.py`) & **Local Retrieval Ablations** (`src/retriever.py`, `src/run_retrieval_ablation.py`) evaluated on dev (`3,084` claims, seeded with `random_state=42`):
 
-| Baseline Variant | Dev Macro-F1 | `True` F1 | `False` F1 | `Conflicting` F1 | Output CSV |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| Claim-only TF-IDF + LogReg | **0.5366** | 0.4344 | 0.7556 | 0.4197 | `predictions/dev_claim_only.csv` |
-| TF-IDF Retrieval (top-3) + TF-IDF LogReg | **0.5089** | 0.3819 | 0.7478 | 0.3970 | `predictions/dev_predictions.csv` |
+| Variant (all using TF-IDF + LogReg classifier) | Dev Macro-F1 | Output CSV |
+| :--- | :---: | :--- |
+| Claim-only (no retrieval) | **0.5366** | `predictions/dev_claim_only.csv` |
+| Provided BM25 Claim-Only (top-3, verified via `evaluate_t3.py`) | **0.5194** | `predictions/dev_provided_bm25_claimonly.csv` |
+| Provided BM25 Decomposed-Questions (top-3) | **0.5157** | `predictions/dev_provided_bm25_decomp.csv` |
+| Vectorized BM25 (top-3, `k1=1.5, b=0.75`) | **0.5094** | `predictions/dev_bm25.csv` |
+| TF-IDF Retrieval (top-3) | **0.5089** | `predictions/dev_predictions.csv` |
+| Hybrid RRF (BM25 + TF-IDF, top-3, `k=60`) | **0.5050** | `predictions/dev_hybrid_rrf.csv` |
 
 *(Bag-of-words TF-IDF drops slightly with raw snippets concatenated because extra unigrams/bigrams dilute the claim signal—a neural cross-encoder/NLI classifier will be able to compare claims against evidence directly.)*
+- **Kaggle GPU Dense + Reranker Retriever** (`src/kaggle_retrieve.py`): Implemented `BAAI/bge-base-en-v1.5` + FAISS `IndexFlatIP` + `VectorizedBM25` + RRF + `BAAI/bge-reranker-base`, with tunable hyperparameters (`--rrf-k`, `--dense-top-k`, `--bm25-top-k`, `--fuse-top-n`, `--final-top-k`) and `--seed 42` for reproducibility.
+- **Kaggle GPU DeBERTa-v3 Classifier** (`src/kaggle_classify.py`): Implemented `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` fine-tuning on `(claim, top-k evidence)` with inverse-frequency class weights, fp16 mixed precision, cosine LR warmup, `--seed 42`, best-Dev Macro-F1 checkpointing (`checkpoints/deberta_v3`), and `--run-test` support.
+- **End-to-End Kaggle/Colab Runner** (`notebooks/run_pipeline.py` synced to `notebooks/run_pipeline.ipynb` via `jupytext`): Auto-clones branch `four`, installs GPU dependencies, auto-detects `Topic 2/English` or `/kaggle/input/...`, runs `kaggle_retrieve.py` -> `kaggle_classify.py` -> `evaluate_t3.py` on dev (`RUN_TEST = False` by default).
 
 ---
 
@@ -62,25 +69,32 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Run baselines
+# Run baselines & local retrieval ablations
 python src/baseline_tfidf_logreg.py --mode claim_only --out-dev predictions/dev_claim_only.csv
 python src/baseline_tfidf_logreg.py --mode retrieval --out-dev predictions/dev_predictions.csv
+python src/run_retrieval_ablation.py
+
+# Run Dense + Hybrid RRF + Cross-Encoder reranking + DeBERTa-v3 on Kaggle GPU
+pip install -q sentence-transformers faiss-cpu transformers accelerate
+python src/kaggle_retrieve.py --data-dir "Topic 2/English" --out-dir cache/retrieval_bge_rerank --rrf-k 60 --fuse-top-n 20 --final-top-k 5 --seed 42
+python src/kaggle_classify.py --data-dir "Topic 2/English" --retrieval-dir cache/retrieval_bge_rerank --out-dev predictions/dev_deberta.csv --seed 42
+
+# Or import notebooks/run_pipeline.ipynb on Kaggle with:
+#   1. Accelerator: GPU T4 x2 or GPU P100
+#   2. Internet: On (for git clone, pip install, and HuggingFace model downloads)
+#   3. Input Data: Topic 2/English dataset attached in Kaggle Input panel
 
 # Score on dev
-python evaluate_t3.py --gold "Topic 2/English/val_claims_quantemp.json" --pred predictions/dev_predictions.csv
+python evaluate_t3.py --gold "Topic 2/English/val_claims_quantemp.json" --pred predictions/dev_deberta.csv
 ```
 
 ---
 
-## 5. Next Steps (What We Need to Build)
-1. **Retrieval Upgrade + MRR@1 / MRR@5 evaluation**:
-   - Test BM25 (`bm25s` / `rank_bm25`), Dense retrieval (e.g. `BAAI/bge-base-en-v1.5` + `faiss`), and **Hybrid (BM25 + Dense via RRF)**.
-   - Add a **Cross-Encoder reranker** (e.g. `BAAI/bge-reranker-base`) on top-$N$ candidates (`N=50 -> K=3/5`).
-   - Test **decomposed sub-questions** (`test_english_final_claim_question_mapping.json`) as an ablation.
-2. **Classifier Upgrade**:
-   - Fine-tune an NLI/encoder model (e.g. `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` or `microsoft/deberta-v3-base`) on `(claim, top-k evidence) -> {True, False, Conflicting}`.
-   - Handle class imbalance (class weights / focal loss) and tune prediction thresholds on dev for **Macro-F1**.
-   - Include a fallback for claims with no retrieved evidence.
-3. **Ablations & Final Report (`README.md`)**:
-   - Log Dev/Test Macro-F1, MRR@1, and MRR@5 for each ablation in `README.md`.
-   - Run test predictions once at the end (`predictions/test_predictions.csv`), fill in Sections 1–6 of `README.md`, and remove this `CATCHUP.md`.
+## 5. Next Steps
+1. **Push & Run on Kaggle GPU**:
+   - Commit and push branch `four`, import `notebooks/run_pipeline.ipynb` into Kaggle, manually enable **GPU**, **Internet On**, and attach the `Topic 2/English` dataset, then run with `RUN_TEST = False`.
+2. **Dev Tuning & Ablations**:
+   - Record Dev Macro-F1 for `DeBERTa-v3` and tune hyperparameters (`--final-top-k`, `--epochs`, `--lr`, class weights / prediction thresholds) on dev if needed.
+3. **Final Test Run & Report (`README.md`)**:
+   - Set `RUN_TEST = True` once at the end to generate `predictions/test_predictions.csv` and score with `evaluate_t3.py` against `english_test_gold_labels.json`.
+   - Fill in Sections 1–6 of `README.md` (with Dev/Test results, method, and team contributions) and delete this `CATCHUP.md`.
