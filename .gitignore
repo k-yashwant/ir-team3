@@ -1,0 +1,27 @@
+# Data & PDF (large / local only)
+Topic 2/
+data/
+*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Artifacts & caches
+checkpoints/
+indexes/
+cache/
+*.faiss
+*.pkl
+*.pt
+*.bin
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
