@@ -35,6 +35,20 @@ CheckThat! 2025 Task 3: Retrieve evidence from ~420k English web snippets and cl
 
 ## 5. How to Run
 
+### Execution Paths
+
+| Path | Intended User | What to Run | Expected Outcome |
+| :--- | :--- | :--- | :--- |
+| **Local CPU** | Quick baseline/ablation verification | `src/baseline_tfidf_logreg.py` and `src/run_retrieval_ablation.py` | Reproduces TF-IDF / BM25 dev scores in minutes; no neural training |
+| **Local NVIDIA GPU** | Machine with CUDA GPU | `python run.py` (dev) / `python run.py --run-test` (final test) | Runs full neural retrieval + DeBERTa-v3 pipeline |
+| **Colab / Kaggle GPU** | No local NVIDIA GPU | [notebooks/run_pipeline.ipynb](notebooks/run_pipeline.ipynb) | Thin wrapper calling the exact same `run.py` |
+
+### Environment & Hardware Notes
+- **Python & PyTorch CUDA:** Local CPU baselines were verified on Python 3.14.7; for the GPU pipeline, use Python 3.10–3.12 (standard on Colab/Kaggle) with CUDA-enabled PyTorch (if default `pip install -r requirements.txt` installs CPU-only `torch` on a CUDA machine, install the CUDA build from PyTorch's instructions first).
+- **CUDA vs. CPU/MPS:** `run.py` selects `cuda` or `cpu` (not Apple Silicon MPS), so a Mac will fall back to CPU, where the first neural run over 426,740 snippets is impractically slow.
+- **Why `faiss-cpu`:** `faiss-cpu` runs vector index search on CPU while BGE encoding, Cross-Encoder reranking, and DeBERTa fine-tuning run on the NVIDIA GPU.
+- **Caching & First Run:** The first neural run downloads HuggingFace model weights and builds `cache/retrieval_bge_rerank/corpus_bge.faiss`; later runs reuse the cached index (pass `--skip-retrieval` to also reuse cached retrieved passages).
+
 ### Setup
 ```bash
 git clone https://github.com/k-yashwant/ir-team3.git
@@ -44,27 +58,34 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Run Final System (Local GPU, Colab, or Kaggle)
-`run.py` automatically detects `Topic 2/English/` (or `/kaggle/input`, `/content/drive`), or downloads the course dataset via `gdown` if missing, then runs hybrid retrieval (`BAAI/bge-base-en-v1.5` + FAISS + BM25 + RRF + `BAAI/bge-reranker-base`), trains/evaluates `DeBERTa-v3`, and scores with `evaluate_t3.py`.
+### Reproduce Baselines & Ablations (Local CPU)
+Requires `Topic 2/English/` placed in the repo root:
+```bash
+# Produces predictions/dev_claim_only.csv
+python src/baseline_tfidf_logreg.py --mode claim_only --out-dev predictions/dev_claim_only.csv
+
+# Produces predictions/dev_predictions.csv
+python src/baseline_tfidf_logreg.py --mode retrieval --out-dev predictions/dev_predictions.csv
+
+# Produces predictions/dev_bm25.csv, predictions/dev_hybrid_rrf.csv,
+#          predictions/dev_provided_bm25_claimonly.csv, predictions/dev_provided_bm25_decomp.csv
+python src/run_retrieval_ablation.py
+```
+
+### Reproduce Final System (NVIDIA GPU / Colab / Kaggle)
+`run.py` auto-detects `Topic 2/English/`, `/kaggle/input`, or `/content/drive` (or downloads via `gdown` if missing), runs hybrid retrieval + reranking, fine-tunes `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli`, and calls `evaluate_t3.py`.
 
 ```bash
-# Develop & evaluate on dev (Macro-F1)
+# Dev run: produces predictions/dev_deberta.csv and prints Dev Macro-F1
 python run.py
 
-# Final test run (generates predictions/test_predictions.csv and scores test set — run once at the end)
+# Final test run (once at the end): also produces predictions/test_predictions.csv and prints Test Macro-F1
 python run.py --run-test
 ```
 
-Or run the same pipeline via [notebooks/run_pipeline.ipynb](notebooks/run_pipeline.ipynb) on Kaggle / Google Colab (**Accelerator:** GPU, **Internet:** On; no manual dataset upload needed).
+On **Kaggle or Colab**, open [notebooks/run_pipeline.ipynb](notebooks/run_pipeline.ipynb) with **Accelerator: GPU** and **Internet: On**. Its `RUN_TEST` variable (`False` by default) directly toggles `--run-test` on `run.py`.
 
-Tunable hyperparameters (flags on `run.py`): `--rrf-k` (`60`), `--dense-top-k` (`50`), `--bm25-top-k` (`50`), `--fuse-top-n` (`20`), `--final-top-k` (`5`), `--epochs` (`3`), `--lr` (`2e-5`), `--batch-size` (`16`), `--max-length` (`384`), `--seed` (`42`).
-
-### Baselines & Retrieval Ablations (Optional, Local CPU)
-```bash
-python src/baseline_tfidf_logreg.py --mode claim_only --out-dev predictions/dev_claim_only.csv
-python src/baseline_tfidf_logreg.py --mode retrieval --out-dev predictions/dev_predictions.csv
-python src/run_retrieval_ablation.py
-```
+Tunable hyperparameters (`run.py` flags): `--rrf-k` (`60`), `--dense-top-k` (`50`), `--bm25-top-k` (`50`), `--fuse-top-n` (`20`), `--final-top-k` (`5`), `--epochs` (`3`), `--lr` (`2e-5`), `--batch-size` (`16`), `--max-length` (`384`), `--seed` (`42`).
 
 ### Standalone Evaluation
 ```bash
