@@ -21,7 +21,8 @@ CheckThat! 2025 Task 3: Retrieve evidence from ~420k English web snippets and cl
 
 | System / Ablation | Dev Macro-F1 | Test Macro-F1 | Dev MRR@1 | Dev MRR@5 | Test MRR@1 | Test MRR@5 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Baseline | - | - | - | - | - | - |
+| Baseline (Claim-only TF-IDF + LogReg) | 0.5366 | - | - | - | - | - |
+| Baseline (TF-IDF Retrieval top-3 + TF-IDF LogReg) | 0.5089 | - | - | - | - | - |
 | Final System | - | - | - | - | - | - |
 
 ## 4. Discussion
@@ -40,6 +41,12 @@ pip install -r requirements.txt
 ```
 
 Place the dataset under `Topic 2/English/`.
+
+### Run Baseline
+```bash
+python src/baseline_tfidf_logreg.py --mode claim_only --out-dev predictions/dev_claim_only.csv
+python src/baseline_tfidf_logreg.py --mode retrieval --out-dev predictions/dev_predictions.csv
+```
 
 ### Evaluation
 ```bash
