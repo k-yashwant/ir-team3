@@ -55,9 +55,8 @@ Download `Topic 2/English/` from the course Google Drive and place it at `ir-tea
 | Hybrid RRF (BM25 + TF-IDF, top-3, `k=60`) | **0.5050** | `predictions/dev_hybrid_rrf.csv` |
 
 *(Bag-of-words TF-IDF drops slightly with raw snippets concatenated because extra unigrams/bigrams dilute the claim signal—a neural cross-encoder/NLI classifier will be able to compare claims against evidence directly.)*
-- **Kaggle GPU Dense + Reranker Retriever** (`src/kaggle_retrieve.py`): Implemented `BAAI/bge-base-en-v1.5` + FAISS `IndexFlatIP` + `VectorizedBM25` + RRF + `BAAI/bge-reranker-base`, with tunable hyperparameters (`--rrf-k`, `--dense-top-k`, `--bm25-top-k`, `--fuse-top-n`, `--final-top-k`) and `--seed 42` for reproducibility.
-- **Kaggle GPU DeBERTa-v3 Classifier** (`src/kaggle_classify.py`): Implemented `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` fine-tuning on `(claim, top-k evidence)` with inverse-frequency class weights, fp16 mixed precision, cosine LR warmup, `--seed 42`, best-Dev Macro-F1 checkpointing (`checkpoints/deberta_v3`), and `--run-test` support.
-- **Unified One-Command Runner (`run.py`) & Notebook (`notebooks/run_pipeline.ipynb`)**: Auto-detects `Topic 2/English`, `/kaggle/input`, or `/content/drive` (and falls back to auto-downloading from the course Google Drive via `gdown` if missing), then runs `kaggle_retrieve.py` -> `kaggle_classify.py` -> `evaluate_t3.py`. All dependencies live in `requirements.txt`.
+- **Hybrid Dense + BM25 + Reranker Retriever (`src/retriever.py`)**: Implemented `BAAI/bge-base-en-v1.5` + FAISS `IndexFlatIP` + `VectorizedBM25` + RRF + `BAAI/bge-reranker-base`, with tunable hyperparameters (`--rrf-k`, `--dense-top-k`, `--bm25-top-k`, `--fuse-top-n`, `--final-top-k`).
+- **Unified One-Command Pipeline (`run.py`) & Notebook (`notebooks/run_pipeline.ipynb`)**: Works on any local GPU, Colab, or Kaggle. Auto-detects `Topic 2/English`, `/kaggle/input`, or `/content/drive` (falling back to `gdown` from the course Google Drive), runs hybrid retrieval + reranking (`src/retriever.py`), fine-tunes `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` with class weights/fp16/`--seed 42`/Dev Macro-F1 checkpointing, and runs `evaluate_t3.py`. All dependencies live in `requirements.txt`.
 
 ---
 

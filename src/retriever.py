@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import gc
 import json
 import pathlib
-from typing import Iterable
+import time
+from typing import Any, Iterable
 
 import numpy as np
 from scipy import sparse
@@ -149,3 +151,176 @@ def reciprocal_rank_fusion(
             fused[doc_idx] = fused.get(doc_idx, 0.0) + 1.0 / (k + rank)
     sorted_items = sorted(fused.items(), key=lambda x: x[1], reverse=True)
     return sorted_items[:top_k]
+
+
+def build_or_load_faiss(
+    corpus_texts: list[str],
+    model_name: str,
+    cache_dir: pathlib.Path,
+    batch_size: int = 256,
+) -> tuple[Any, Any]:
+    """Encode corpus into normalized embeddings and cache/load a FAISS IndexFlatIP."""
+    import faiss
+    import torch
+    from sentence_transformers import SentenceTransformer
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    index_path = cache_dir / "corpus_bge.faiss"
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = SentenceTransformer(model_name, device=device)
+
+    if index_path.exists():
+        print(f"Loading cached FAISS index from {index_path}")
+        index = faiss.read_index(str(index_path))
+        return index, model
+
+    print(f"Encoding {len(corpus_texts)} corpus snippets with {model_name} on {device}...")
+    t0 = time.time()
+    emb = model.encode(
+        corpus_texts,
+        batch_size=batch_size,
+        show_progress_bar=True,
+        convert_to_numpy=True,
+        normalize_embeddings=True,
+    ).astype(np.float32)
+
+    index = faiss.IndexFlatIP(emb.shape[1])
+    index.add(emb)
+    faiss.write_index(index, str(index_path))
+    print(f"Built & saved FAISS index ({index.ntotal} vecs, dim={emb.shape[1]}) in {time.time() - t0:.1f}s")
+    return index, model
+
+
+def dense_retrieve(
+    queries: list[str],
+    index: Any,
+    model: Any,
+    model_name: str,
+    top_k: int = 50,
+    batch_size: int = 128,
+) -> list[list[tuple[int, float]]]:
+    """Search FAISS index with query prefixes appropriate for BGE/E5 models."""
+    if "bge" in model_name.lower():
+        prefixed = [f"Represent this sentence for searching relevant passages: {q}" for q in queries]
+    elif "e5" in model_name.lower():
+        prefixed = [f"query: {q}" for q in queries]
+    else:
+        prefixed = queries
+
+    q_emb = model.encode(
+        prefixed,
+        batch_size=batch_size,
+        show_progress_bar=True,
+        convert_to_numpy=True,
+        normalize_embeddings=True,
+    ).astype(np.float32)
+
+    scores, indices = index.search(q_emb, top_k)
+    return [
+        [(int(i), float(s)) for i, s in zip(row_idx, row_sc) if i >= 0]
+        for row_idx, row_sc in zip(indices, scores)
+    ]
+
+
+def rerank_split(
+    claims: list[str],
+    corpus_texts: list[str],
+    dense_hits: list[list[tuple[int, float]]],
+    bm25_hits: list[list[tuple[int, float]]],
+    reranker: Any,
+    rrf_k: int = 60,
+    fuse_top_n: int = 20,
+    final_top_k: int = 5,
+    batch_size: int = 64,
+) -> list[dict]:
+    """Fuse dense + BM25 rankings via RRF and rerank top candidates with a CrossEncoder."""
+    fused_candidates: list[list[int]] = []
+    all_pairs: list[tuple[str, str]] = []
+    pair_offsets: list[tuple[int, int]] = []
+
+    for claim, d_hit, b_hit in zip(claims, dense_hits, bm25_hits):
+        fused = reciprocal_rank_fusion([d_hit, b_hit], k=rrf_k, top_k=fuse_top_n)
+        cand_ids = [idx for idx, _ in fused]
+        fused_candidates.append(cand_ids)
+        start = len(all_pairs)
+        for idx in cand_ids:
+            all_pairs.append((claim, corpus_texts[idx]))
+        pair_offsets.append((start, len(all_pairs)))
+
+    print(f"Reranking {len(all_pairs)} (claim, snippet) pairs...")
+    scores = reranker.predict(all_pairs, batch_size=batch_size, show_progress_bar=True)
+
+    outputs: list[dict] = []
+    for claim, cand_ids, (s, e) in zip(claims, fused_candidates, pair_offsets):
+        cand_scores = sorted(
+            ((idx, float(sc)) for idx, sc in zip(cand_ids, scores[s:e])),
+            key=lambda x: x[1],
+            reverse=True,
+        )[:final_top_k]
+        outputs.append(
+            {
+                "claim": claim,
+                "doc_indices": [idx for idx, _ in cand_scores],
+                "scores": [sc for _, sc in cand_scores],
+                "evidences": [corpus_texts[idx] for idx, _ in cand_scores],
+            }
+        )
+    return outputs
+
+
+def run_hybrid_retrieval(
+    data_dir: pathlib.Path,
+    out_dir: pathlib.Path,
+    dense_model_name: str = "BAAI/bge-base-en-v1.5",
+    rerank_model_name: str = "BAAI/bge-reranker-base",
+    dense_top_k: int = 50,
+    bm25_top_k: int = 50,
+    rrf_k: int = 60,
+    fuse_top_n: int = 20,
+    final_top_k: int = 5,
+    run_test: bool = False,
+) -> None:
+    """Run Dense + BM25 -> RRF -> CrossEncoder reranking for train/dev (and test)."""
+    import torch
+    from sentence_transformers import CrossEncoder
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _, corpus_texts = load_corpus(data_dir / "Evidence corpus/final_english_corpus.json")
+    index, dense_model = build_or_load_faiss(corpus_texts, dense_model_name, out_dir)
+    bm25 = VectorizedBM25(corpus_texts, max_features=250_000)
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    reranker = CrossEncoder(rerank_model_name, device=device, max_length=512)
+
+    splits = [
+        ("train", data_dir / "train_claims_quantemp.json"),
+        ("dev", data_dir / "val_claims_quantemp.json"),
+    ]
+    if run_test:
+        splits.append(("test", data_dir / "test_set_english_claim.json"))
+
+    for split_name, split_path in splits:
+        rows = json.loads(split_path.read_text(encoding="utf-8"))
+        claims = [r["claim"] for r in rows]
+        print(f"\n--- Retrieving {split_name} ({len(claims)} claims) ---")
+        d_hits = dense_retrieve(claims, index, dense_model, dense_model_name, top_k=dense_top_k)
+        b_hits = bm25.retrieve(claims, top_k=bm25_top_k)
+        reranked = rerank_split(
+            claims,
+            corpus_texts,
+            d_hits,
+            b_hits,
+            reranker,
+            rrf_k=rrf_k,
+            fuse_top_n=fuse_top_n,
+            final_top_k=final_top_k,
+        )
+        out_path = out_dir / f"{split_name}_retrieved.json"
+        out_path.write_text(json.dumps(reranked, ensure_ascii=False), encoding="utf-8")
+        print(f"Saved {out_path}")
+
+    # Release retriever/reranker GPU memory before downstream NLI training
+    del dense_model, reranker, index, bm25
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
