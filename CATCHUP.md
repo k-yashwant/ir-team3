@@ -57,7 +57,7 @@ Download `Topic 2/English/` from the course Google Drive and place it at `ir-tea
 *(Bag-of-words TF-IDF drops slightly with raw snippets concatenated because extra unigrams/bigrams dilute the claim signal—a neural cross-encoder/NLI classifier will be able to compare claims against evidence directly.)*
 - **Kaggle GPU Dense + Reranker Retriever** (`src/kaggle_retrieve.py`): Implemented `BAAI/bge-base-en-v1.5` + FAISS `IndexFlatIP` + `VectorizedBM25` + RRF + `BAAI/bge-reranker-base`, with tunable hyperparameters (`--rrf-k`, `--dense-top-k`, `--bm25-top-k`, `--fuse-top-n`, `--final-top-k`) and `--seed 42` for reproducibility.
 - **Kaggle GPU DeBERTa-v3 Classifier** (`src/kaggle_classify.py`): Implemented `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` fine-tuning on `(claim, top-k evidence)` with inverse-frequency class weights, fp16 mixed precision, cosine LR warmup, `--seed 42`, best-Dev Macro-F1 checkpointing (`checkpoints/deberta_v3`), and `--run-test` support.
-- **End-to-End Kaggle/Colab Runner** (`notebooks/run_pipeline.py` synced to `notebooks/run_pipeline.ipynb` via `jupytext`): Auto-clones branch `four`, installs GPU dependencies, auto-detects `Topic 2/English` or `/kaggle/input/...`, runs `kaggle_retrieve.py` -> `kaggle_classify.py` -> `evaluate_t3.py` on dev (`RUN_TEST = False` by default).
+- **Unified One-Command Runner (`run.py`) & Notebook (`notebooks/run_pipeline.ipynb`)**: Auto-detects `Topic 2/English`, `/kaggle/input`, or `/content/drive` (and falls back to auto-downloading from the course Google Drive via `gdown` if missing), then runs `kaggle_retrieve.py` -> `kaggle_classify.py` -> `evaluate_t3.py`. All dependencies live in `requirements.txt`.
 
 ---
 
@@ -69,32 +69,19 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Run baselines & local retrieval ablations
-python src/baseline_tfidf_logreg.py --mode claim_only --out-dev predictions/dev_claim_only.csv
-python src/baseline_tfidf_logreg.py --mode retrieval --out-dev predictions/dev_predictions.csv
-python src/run_retrieval_ablation.py
+# End-to-end Dev run (local GPU, Colab, or Kaggle)
+python run.py
 
-# Run Dense + Hybrid RRF + Cross-Encoder reranking + DeBERTa-v3 on Kaggle GPU
-pip install -q sentence-transformers faiss-cpu transformers accelerate
-python src/kaggle_retrieve.py --data-dir "Topic 2/English" --out-dir cache/retrieval_bge_rerank --rrf-k 60 --fuse-top-n 20 --final-top-k 5 --seed 42
-python src/kaggle_classify.py --data-dir "Topic 2/English" --retrieval-dir cache/retrieval_bge_rerank --out-dev predictions/dev_deberta.csv --seed 42
-
-# Or import notebooks/run_pipeline.ipynb on Kaggle with:
-#   1. Accelerator: GPU T4 x2 or GPU P100
-#   2. Internet: On (for git clone, pip install, and HuggingFace model downloads)
-#   3. Input Data: Topic 2/English dataset attached in Kaggle Input panel
-
-# Score on dev
-python evaluate_t3.py --gold "Topic 2/English/val_claims_quantemp.json" --pred predictions/dev_deberta.csv
+# Or import notebooks/run_pipeline.ipynb on Kaggle/Colab (GPU + Internet On; no dataset zipping needed)
 ```
 
 ---
 
 ## 5. Next Steps
-1. **Push & Run on Kaggle GPU**:
-   - Commit and push branch `four`, import `notebooks/run_pipeline.ipynb` into Kaggle, manually enable **GPU**, **Internet On**, and attach the `Topic 2/English` dataset, then run with `RUN_TEST = False`.
+1. **Run on Kaggle / GPU**:
+   - Import `notebooks/run_pipeline.ipynb` into Kaggle with **GPU** and **Internet On** (`RUN_TEST = False`), or run `python run.py` on a local GPU.
 2. **Dev Tuning & Ablations**:
    - Record Dev Macro-F1 for `DeBERTa-v3` and tune hyperparameters (`--final-top-k`, `--epochs`, `--lr`, class weights / prediction thresholds) on dev if needed.
 3. **Final Test Run & Report (`README.md`)**:
-   - Set `RUN_TEST = True` once at the end to generate `predictions/test_predictions.csv` and score with `evaluate_t3.py` against `english_test_gold_labels.json`.
+   - Run once with `RUN_TEST = True` (`python run.py --run-test`) to generate `predictions/test_predictions.csv` and score against `english_test_gold_labels.json`.
    - Fill in Sections 1–6 of `README.md` (with Dev/Test results, method, and team contributions) and delete this `CATCHUP.md`.

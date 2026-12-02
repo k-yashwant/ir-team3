@@ -39,66 +39,36 @@ CheckThat! 2025 Task 3: Retrieve evidence from ~420k English web snippets and cl
 ```bash
 git clone https://github.com/k-yashwant/ir-team3.git
 cd ir-team3
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Place the dataset under `Topic 2/English/`.
+### Run Final System (Local GPU, Colab, or Kaggle)
+`run.py` automatically detects `Topic 2/English/` (or `/kaggle/input`, `/content/drive`), or downloads the course dataset via `gdown` if missing, then runs hybrid retrieval (`BAAI/bge-base-en-v1.5` + FAISS + BM25 + RRF + `BAAI/bge-reranker-base`), trains/evaluates `DeBERTa-v3`, and scores with `evaluate_t3.py`.
 
-### Run Baseline
+```bash
+# Develop & evaluate on dev (Macro-F1)
+python run.py
+
+# Final test run (generates predictions/test_predictions.csv and scores test set — run once at the end)
+python run.py --run-test
+```
+
+Or run the same pipeline via [notebooks/run_pipeline.ipynb](notebooks/run_pipeline.ipynb) on Kaggle / Google Colab (**Accelerator:** GPU, **Internet:** On; no manual dataset upload needed).
+
+Tunable hyperparameters (flags on `run.py`): `--rrf-k` (`60`), `--dense-top-k` (`50`), `--bm25-top-k` (`50`), `--fuse-top-n` (`20`), `--final-top-k` (`5`), `--epochs` (`3`), `--lr` (`2e-5`), `--batch-size` (`16`), `--max-length` (`384`), `--seed` (`42`).
+
+### Baselines & Retrieval Ablations (Optional, Local CPU)
 ```bash
 python src/baseline_tfidf_logreg.py --mode claim_only --out-dev predictions/dev_claim_only.csv
 python src/baseline_tfidf_logreg.py --mode retrieval --out-dev predictions/dev_predictions.csv
-```
-
-### Run Retrieval Ablations (Local CPU)
-```bash
 python src/run_retrieval_ablation.py
 ```
 
-### Run Dense + Hybrid RRF + Cross-Encoder Reranking (Kaggle GPU)
+### Standalone Evaluation
 ```bash
-pip install -q sentence-transformers faiss-cpu transformers accelerate
-python src/kaggle_retrieve.py \
-  --data-dir "Topic 2/English" \
-  --out-dir cache/retrieval_bge_rerank \
-  --rrf-k 60 \
-  --fuse-top-n 20 \
-  --final-top-k 5 \
-  --seed 42
-```
-
-### Train & Evaluate DeBERTa-v3 Classifier (Kaggle GPU)
-```bash
-python src/kaggle_classify.py \
-  --data-dir "Topic 2/English" \
-  --retrieval-dir cache/retrieval_bge_rerank \
-  --model-name MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli \
-  --top-k-evidence 5 \
-  --epochs 3 \
-  --lr 2e-5 \
-  --out-dev predictions/dev_deberta.csv \
-  --seed 42
-```
-
-Or run the full GPU pipeline end-to-end in [notebooks/run_pipeline.ipynb](notebooks/run_pipeline.ipynb) (auto-clones the repo and auto-detects `Topic 2/English` or `/kaggle/input`).
-
-> **Kaggle Notebook Settings (Must Be Set Manually in Kaggle UI):**
-> - **Accelerator:** `GPU T4 x2`
-> - **Internet:** `On` (required for `git clone`, `pip install`, and downloading HuggingFace models)
-> - **Input Data:** Attach the `Topic 2/English` dataset in the Kaggle **Input** panel (mounted under `/kaggle/input/...`)
-> - Keep `RUN_TEST = False` during development/tuning; set `RUN_TEST = True` once at the end for final test predictions.
-
-Tunable hyperparameters: `--rrf-k` (`60`), `--dense-top-k` (`50`), `--bm25-top-k` (`50`), `--fuse-top-n` (`20`), `--final-top-k` (`5`), `--epochs` (`3`), `--lr` (`2e-5`), `--max-length` (`384`), `--seed` (`42`).
-
-### Evaluation
-```bash
-python evaluate_t3.py --gold "Topic 2/English/val_claims_quantemp.json" --pred predictions/dev_predictions.csv
-```
-
-For final test scoring (run once at the end):
-```bash
+python evaluate_t3.py --gold "Topic 2/English/val_claims_quantemp.json" --pred predictions/dev_deberta.csv
 python evaluate_t3.py --gold "Topic 2/English/english_test_gold_labels.json" --pred predictions/test_predictions.csv
 ```
 
