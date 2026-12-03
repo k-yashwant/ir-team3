@@ -277,6 +277,11 @@ def train_and_predict(args: argparse.Namespace, data_dir: pathlib.Path) -> None:
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(line_buffering=True)
+
     parser = argparse.ArgumentParser(description="Run full retrieval + NLI pipeline.")
     parser.add_argument("--data-dir", default=None, help="Path to Topic 2/English (auto-detected if omitted)")
     parser.add_argument("--retrieval-dir", default="cache/retrieval_bge_rerank")
@@ -322,10 +327,12 @@ def main() -> None:
         )
 
     train_and_predict(args, data_dir)
+    sys.stdout.flush()
 
     subprocess.run(
         [
             sys.executable,
+            "-u",
             "evaluate_t3.py",
             "--gold",
             str(data_dir / "val_claims_quantemp.json"),
@@ -339,6 +346,7 @@ def main() -> None:
         subprocess.run(
             [
                 sys.executable,
+                "-u",
                 "evaluate_t3.py",
                 "--gold",
                 str(data_dir / "english_test_gold_labels.json"),
