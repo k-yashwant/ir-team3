@@ -9,7 +9,7 @@ CheckThat! 2025 Task 3: Retrieve evidence from ~420k English web snippets and cl
 
 ## 1. Introduction
 
-Numerical claims ("40,000 Australian children disappear each year") are hard to fact-check because the verdict depends on exact quantities, dates and comparisons. Given such a claim, our system (i) **retrieves** evidence from a corpus of 426,740 English web snippets and (ii) **classifies** the claim as `True`, `False` or `Conflicting` from the claim plus its retrieved evidence. Retrieval is a hybrid of sparse BM25 and dense BGE embeddings, fused with Reciprocal Rank Fusion (RRF) and re-ranked by a cross-encoder. The verdict comes from a DeBERTa-v3 NLI model fine-tuned on the training claims. Everything runs on open-source models on a free Kaggle/Colab T4 GPU (no LLM APIs). We report Macro-F1 for verdicts and MRR@1/MRR@5 for retrieval, using automatically built relevance labels (Section 2.5).
+Numerical claims ("40,000 Australian children disappear each year") are hard to fact-check because the verdict depends on exact quantities, dates and comparisons. Given such a claim, our system (i) **retrieves** evidence from a corpus of 426,740 English web snippets and (ii) **classifies** the claim as `True`, `False` or `Conflicting` from the claim plus its retrieved evidence. Retrieval is a hybrid of sparse BM25 and dense BGE embeddings, fused with Reciprocal Rank Fusion (RRF) and re-ranked by a cross-encoder. The verdict comes from a DeBERTa-v3 NLI model fine-tuned on the training claims. Everything runs on open-source models on a free Kaggle/Colab T4 GPU (no LLM APIs). We report Macro-F1 for verdicts and MRR@1/MRR@5 for retrieval, using automatically built relevance labels (Section 2.5). The final system reaches **0.573 dev / 0.537 test Macro-F1**, which is +4.6 test points over a claim-only TF-IDF + Logistic Regression baseline.
 
 ## 2. Method
 
@@ -54,14 +54,20 @@ The dataset ships **no gold evidence labels**, so we derive *silver* labels from
 
 | System / Ablation | Dev Macro-F1 | Test Macro-F1 | Dev MRR@1 | Dev MRR@5 | Test MRR@1 | Test MRR@5 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Baseline: claim only, TF-IDF + LogReg (no retrieval) | 0.5366 | – | n/a | n/a | n/a | n/a |
-| TF-IDF retrieval (top-3) + TF-IDF LogReg | 0.5089 | – | 0.1140 | 0.1609 | n/a | n/a |
+| Baseline: claim only, TF-IDF + LogReg (no retrieval) | 0.5366 | 0.4907† | n/a | n/a | n/a | n/a |
+| TF-IDF retrieval (top-3) + TF-IDF LogReg | 0.5089 | 0.4632† | 0.1140 | 0.1609 | n/a | n/a |
 | Vectorized BM25 (top-3) + TF-IDF LogReg | 0.5094 | – | 0.1161 | 0.1639 | n/a | n/a |
 | Hybrid RRF BM25 + TF-IDF (top-3) + TF-IDF LogReg | 0.5050 | – | 0.1183 | 0.1629 | n/a | n/a |
 | Provided BM25 decomposed questions (top-3) + TF-IDF LogReg | 0.5157 | – | 0.0774 | 0.1086 | n/a | n/a |
 | Provided BM25 claim only (top-3) + TF-IDF LogReg | 0.5194 | – | 0.1161 | 0.1530 | n/a | n/a |
-| DeBERTa-v3 NLI, claim only (no retrieval) | TBD | – | n/a | n/a | n/a | n/a |
-| **Final: BM25 + BGE → RRF → BGE reranker (top-5) + DeBERTa-v3 NLI** | **TBD** | **TBD** | TBD | TBD | n/a | n/a |
+| **Final: BM25 + BGE → RRF → BGE reranker (top-5) + DeBERTa-v3 NLI** | **0.5730** | **0.5365** | 0.1204 | 0.1735 | n/a | n/a |
+
+**Final system, per class** (`evaluate_t3.py`; best checkpoint = epoch 2 of 3):
+
+| Split | True F1 | False F1 | Conflicting F1 | Accuracy | Macro-F1 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Dev (3,084) | 0.5239 | 0.7686 | 0.4264 | 0.6297 | 0.5730 |
+| Test (3,656) | 0.5003 | 0.7583 | 0.3507 | 0.6231 | 0.5365 |
 
 **Table 2 — Retrieval-only comparison on dev** (silver labels, `n_eval` = answerable dev claims; Hit@5 = share with ≥1 relevant snippet in the top 5).
 
@@ -72,13 +78,15 @@ The dataset ships **no gold evidence labels**, so we derive *silver* labels from
 | Vectorized BM25 (ours) | 0.1161 | 0.1639 | 0.2409 |
 | Hybrid RRF (BM25 + TF-IDF) | 0.1183 | 0.1629 | 0.2344 |
 | Provided BM25 decomposed questions (top-1 per question) | 0.0774 | 0.1086 | 0.1462 |
-| Dense BGE only | TBD | TBD | TBD |
-| Hybrid RRF (BM25 + Dense BGE) | TBD | TBD | TBD |
-| **Hybrid RRF + BGE reranker (final)** | TBD | TBD | TBD |
+| Dense BGE only | 0.1247 | 0.1742 | 0.2624 |
+| **Hybrid RRF (BM25 + Dense BGE)** | **0.1355** | **0.1814** | **0.2645** |
+| Hybrid RRF + BGE reranker (final system's evidence) | 0.1204 | 0.1735 | 0.2581 |
 
-`n_eval` = 465 answerable dev claims. Sparse rows come from `results/retrieval_ablation_dev.json` (`src/run_retrieval_ablation.py`, CPU). Dense, hybrid and final rows come from `results/final_system.json` (`run.py`, GPU). Test Macro-F1 is reported only for the final system, because the test set is predicted once at the end.
+`n_eval` = 465 answerable dev claims. Sparse rows come from `results/retrieval_ablation_dev.json` (`src/run_retrieval_ablation.py`, CPU). Dense, hybrid and final rows come from `results/final_system.json` (`run.py`, Kaggle T4). Inside that GPU run, BM25-only scores 0.1161 / 0.1643 / 0.2409, matching the CPU row up to scikit-learn version noise. "–" means the script was not run on test. The provided-BM25 baselines cannot be scored on test, because the organisers released no test evidence for them.
 
-**Observations.** (1) Adding raw snippets to a bag-of-words classifier *hurts* (0.5366 → 0.505–0.519): concatenated unigrams/bigrams dilute the claim signal, so a model that reads the claim and the evidence *jointly* (the NLI cross-encoder) is needed to benefit from retrieval. (2) All sparse retrievers sit in a narrow band (MRR@5 0.161–0.167). BM25's length normalisation gives it a small edge over TF-IDF cosine. (3) Using one top passage per decomposed question lowers MRR under our silver labels, likely because sub-question passages target narrower facts than the claim's own fact-check article.
+† Baseline test predictions (`predictions/test_tfidf_claim_only.csv`, `predictions/test_tfidf_retrieval.csv`) were generated after the final system was fixed, using scikit-learn 1.6.1. With that version the same scripts give dev 0.5376 / 0.5076 instead of the committed 0.5366 / 0.5089. The difference comes only from the library version.
+
+**Observations.** (1) Adding raw snippets to a bag-of-words classifier *hurts* (0.5366 → 0.505–0.519): concatenated unigrams/bigrams dilute the claim signal, so a model that reads the claim and the evidence *jointly* (the NLI cross-encoder) is needed to benefit from retrieval. (2) All sparse retrievers sit in a narrow band (MRR@5 0.161–0.167). BM25's length normalisation gives it a small edge over TF-IDF cosine. (3) Using one top passage per decomposed question lowers MRR under our silver labels, likely because sub-question passages target narrower facts than the claim's own fact-check article. (4) Dense BGE retrieval beats every sparse retriever (MRR@5 0.174 vs ≤ 0.167), and fusing it with BM25 through RRF is best overall (MRR@5 0.181, +10% over BM25 alone). The two signals are complementary: BM25 matches exact numbers and names, while BGE matches paraphrases. (5) The cross-encoder reranker *lowers* silver MRR (0.181 → 0.174). One plausible reason is that it promotes snippets that are topically closest to the claim, such as other outlets' reports, which our article-based labels count as non-relevant. Part of this drop may therefore be an artefact of the labels. Feeding RRF-only evidence to the classifier is the obvious next ablation. (6) The NLI classifier over retrieved evidence gives the largest gain: +3.6 dev / +4.6 test Macro-F1 over the claim-only TF-IDF baseline, whereas evidence made the bag-of-words classifier worse. `Conflicting` (half-true) remains the hardest class (test F1 0.35), and the 3.7-point dev→test drop comes mostly from that class.
 
 ## 4. Discussion
 
@@ -99,7 +107,7 @@ This project uses most of the retrieval pipeline from the course. **Text process
 - **CUDA vs. CPU/MPS:** `run.py` selects `cuda` or `cpu` (not Apple Silicon MPS). On CPU, the first neural run over 426,740 snippets is impractically slow.
 - **Why `faiss-cpu`:** `faiss-cpu` runs vector search on the CPU while BGE encoding, cross-encoder re-ranking and DeBERTa fine-tuning run on the GPU.
 - **Caching:** The first run downloads HuggingFace weights and builds `cache/retrieval_bge_rerank/corpus_bge.faiss`. Retrieved evidence per split (`<split>_retrieved.json`) is cached and reused on later runs. Pass `--force-retrieval` after changing any retrieval hyperparameter.
-- **Runtime:** One full run (retrieval + 3 epochs + test) takes roughly 1–1.5 h on a Kaggle T4.
+- **Runtime:** One full run (corpus encoding, retrieval for all splits, 3 epochs, test) fits in a single free Kaggle T4 session. The reported results come from exactly such a run (`RUN_TEST = True`).
 
 ### Setup
 ```bash
