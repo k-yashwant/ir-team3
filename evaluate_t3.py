@@ -13,7 +13,7 @@ if __name__ == "__main__":
     ap.add_argument("--gold", required=True)
     ap.add_argument("--pred", required=True)
     a = ap.parse_args()
-    gold = [norm(g["label"]) for g in json.load(open(a.gold))]
+    gold = [norm(g["label"]) for g in json.load(open(a.gold, encoding="utf-8"))]
     p = pd.read_csv(a.pred).sort_values("index")
     assert len(p) == len(gold), f"expected {len(gold)} rows, got {len(p)}"
     assert list(p["index"]) == list(range(len(gold))), "index must be 0..N-1"

@@ -11,6 +11,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import classification_report, f1_score
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from retrieval_eval import SilverQrels, format_table, load_ranking
 from retriever import (
     TfidfRetriever,
     VectorizedBM25,
@@ -83,6 +84,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default="Topic 2/English")
     parser.add_argument("--top-k", type=int, default=3)
+    parser.add_argument("--mrr-threshold", type=float, default=0.5)
+    parser.add_argument("--results-out", default="results/retrieval_ablation_dev.json")
     args = parser.parse_args()
 
     base = pathlib.Path(args.data_dir)
@@ -175,6 +178,46 @@ def main() -> None:
         pathlib.Path("predictions/dev_hybrid_rrf.csv"),
         dev_claims,
     )
+
+    # 5. Dev retrieval MRR@1 / MRR@5 with silver relevance labels (src/retrieval_eval.py)
+    def by_claim(ranked: list[list[str]]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for claim, docs in zip(dev_claims, ranked):
+            out.setdefault(claim, docs)
+        return out
+
+    top = 10
+    rankings = {
+        "Provided BM25 (top-100 file)": load_ranking(
+            base / "bm25_evidence/val_claim_only_evidence_final.json"
+        ),
+        "Provided BM25 claim-only (top-3)": dv_co_map,
+        "Provided BM25 decomposed (top-1/question)": dv_dc_map,
+        "TF-IDF": by_claim([[corpus_texts[i] for i, _ in r[:top]] for r in dv_tfidf]),
+        "Vectorized BM25": by_claim([[corpus_texts[i] for i, _ in r[:top]] for r in dv_bm25]),
+        "Hybrid RRF (BM25 + TF-IDF)": by_claim(
+            [
+                [corpus_texts[i] for i, _ in reciprocal_rank_fusion([b, t], top_k=top)]
+                for b, t in zip(dv_bm25, dv_tfidf)
+            ]
+        ),
+    }
+    t0 = time.time()
+    dev_rows = json.loads((base / "val_claims_quantemp.json").read_text(encoding="utf-8"))
+    qrels = SilverQrels(dev_rows, corpus_texts, threshold=args.mrr_threshold)
+    print(
+        f"\nSilver qrels: {int((qrels.n_relevant > 0).sum())}/{len(qrels.claim_index)} dev claims "
+        f"have >=1 relevant snippet (threshold={args.mrr_threshold}, {time.time() - t0:.0f}s)"
+    )
+    results = {name: qrels.evaluate(r) for name, r in rankings.items()}
+    print(format_table(results))
+    out = pathlib.Path(args.results_out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps({"threshold": args.mrr_threshold, "results": results}, indent=2),
+        encoding="utf-8",
+    )
+    print(f"Saved {out}")
 
 
 if __name__ == "__main__":

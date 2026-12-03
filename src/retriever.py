@@ -168,6 +168,8 @@ def build_or_load_faiss(
     index_path = cache_dir / "corpus_bge.faiss"
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = SentenceTransformer(model_name, device=device)
+    if device == "cuda":
+        model.half()  # fp16 inference roughly halves corpus encoding time on T4
 
     if index_path.exists():
         print(f"Loading cached FAISS index from {index_path}")
@@ -263,9 +265,25 @@ def rerank_split(
                 "doc_indices": [idx for idx, _ in cand_scores],
                 "scores": [sc for _, sc in cand_scores],
                 "evidences": [corpus_texts[idx] for idx, _ in cand_scores],
+                "rrf_doc_indices": cand_ids,
             }
         )
     return outputs
+
+
+def save_stage_ranking(
+    path: pathlib.Path,
+    claims: list[str],
+    ranked_ids: list[list[int]],
+    corpus_texts: list[str],
+    top_k: int = 10,
+) -> None:
+    """Save one retrieval stage's ranking ({claim, evidences}) for MRR ablations."""
+    rows = [
+        {"claim": c, "evidences": [corpus_texts[i] for i in ids[:top_k]]}
+        for c, ids in zip(claims, ranked_ids)
+    ]
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
 
 
 def run_hybrid_retrieval(
@@ -279,19 +297,19 @@ def run_hybrid_retrieval(
     fuse_top_n: int = 20,
     final_top_k: int = 5,
     run_test: bool = False,
+    force: bool = False,
 ) -> None:
-    """Run Dense + BM25 -> RRF -> CrossEncoder reranking for train/dev (and test)."""
+    """Run Dense + BM25 -> RRF -> CrossEncoder reranking for train/dev (and test).
+
+    Splits whose `<split>_retrieved.json` already exists in `out_dir` are reused
+    unless `force=True` (pass --force-retrieval after changing retrieval settings).
+    For dev, the dense-only, BM25-only and RRF rankings are also saved so their
+    MRR can be reported as retrieval ablations.
+    """
     import torch
     from sentence_transformers import CrossEncoder
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    _, corpus_texts = load_corpus(data_dir / "Evidence corpus/final_english_corpus.json")
-    index, dense_model = build_or_load_faiss(corpus_texts, dense_model_name, out_dir)
-    bm25 = VectorizedBM25(corpus_texts, max_features=250_000)
-
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    reranker = CrossEncoder(rerank_model_name, device=device, max_length=512)
-
     splits = [
         ("train", data_dir / "train_claims_quantemp.json"),
         ("dev", data_dir / "val_claims_quantemp.json"),
@@ -299,7 +317,26 @@ def run_hybrid_retrieval(
     if run_test:
         splits.append(("test", data_dir / "test_set_english_claim.json"))
 
+    todo = []
     for split_name, split_path in splits:
+        out_path = out_dir / f"{split_name}_retrieved.json"
+        if out_path.exists() and not force:
+            print(f"Reusing cached {out_path} (pass --force-retrieval to rebuild)")
+        else:
+            todo.append((split_name, split_path))
+    if not todo:
+        return
+
+    _, corpus_texts = load_corpus(data_dir / "Evidence corpus/final_english_corpus.json")
+    index, dense_model = build_or_load_faiss(corpus_texts, dense_model_name, out_dir)
+    bm25 = VectorizedBM25(corpus_texts, max_features=250_000)
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    reranker = CrossEncoder(rerank_model_name, device=device, max_length=512)
+    if device == "cuda":
+        reranker.model.half()
+
+    for split_name, split_path in todo:
         rows = json.loads(split_path.read_text(encoding="utf-8"))
         claims = [r["claim"] for r in rows]
         print(f"\n--- Retrieving {split_name} ({len(claims)} claims) ---")
@@ -315,6 +352,14 @@ def run_hybrid_retrieval(
             fuse_top_n=fuse_top_n,
             final_top_k=final_top_k,
         )
+        if split_name == "dev":
+            stages = {
+                "dense": [[i for i, _ in h] for h in d_hits],
+                "bm25": [[i for i, _ in h] for h in b_hits],
+                "rrf": [r["rrf_doc_indices"] for r in reranked],
+            }
+            for stage, ids in stages.items():
+                save_stage_ranking(out_dir / f"dev_{stage}.json", claims, ids, corpus_texts)
         out_path = out_dir / f"{split_name}_retrieved.json"
         out_path.write_text(json.dumps(reranked, ensure_ascii=False), encoding="utf-8")
         print(f"Saved {out_path}")
