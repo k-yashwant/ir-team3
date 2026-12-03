@@ -2,6 +2,7 @@
 Topic 2/
 data/
 *.pdf
+*.zip
 
 # Python
 __pycache__/
@@ -25,3 +26,6 @@ cache/
 .DS_Store
 .vscode/
 .idea/
+
+notebooks/run_pipeline.py
+Topic 2.zip

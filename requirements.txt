@@ -1,4 +1,14 @@
+numpy
 pandas
 scikit-learn
+scipy
 pyyaml
 tqdm
+torch
+transformers
+sentence-transformers
+accelerate
+sentencepiece
+protobuf
+faiss-cpu
+gdown

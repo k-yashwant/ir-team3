@@ -1,0 +1,70 @@
+{
+  "config": {
+    "data_dir": null,
+    "retrieval_dir": "cache/retrieval_bge_rerank",
+    "dense_model": "BAAI/bge-base-en-v1.5",
+    "rerank_model": "BAAI/bge-reranker-base",
+    "model_name": "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli",
+    "dense_top_k": 50,
+    "bm25_top_k": 50,
+    "rrf_k": 60,
+    "fuse_top_n": 20,
+    "final_top_k": 5,
+    "epochs": 3,
+    "lr": 2e-05,
+    "weight_decay": 0.01,
+    "batch_size": 16,
+    "max_length": 384,
+    "use_class_weights": true,
+    "checkpoint_dir": "checkpoints/deberta_v3",
+    "out_dev": "predictions/dev_deberta.csv",
+    "out_test": "predictions/test_predictions.csv",
+    "seed": 42,
+    "skip_retrieval": false,
+    "force_retrieval": false,
+    "claim_only": false,
+    "mrr_threshold": 0.5,
+    "results_out": "results/final_system.json",
+    "run_test": true
+  },
+  "dev_retrieval_silver": {
+    "Provided BM25 (top-100 file)": {
+      "n_eval": 465,
+      "n_claims": 3073,
+      "MRR@1": 0.11827956989247312,
+      "MRR@5": 0.16663082437275983,
+      "Hit@5": 0.24516129032258063
+    },
+    "BM25 only": {
+      "n_eval": 465,
+      "n_claims": 3073,
+      "MRR@1": 0.11612903225806452,
+      "MRR@5": 0.16426523297491039,
+      "Hit@5": 0.24086021505376345
+    },
+    "Dense BGE only": {
+      "n_eval": 465,
+      "n_claims": 3073,
+      "MRR@1": 0.12473118279569892,
+      "MRR@5": 0.17419354838709677,
+      "Hit@5": 0.2623655913978495
+    },
+    "Hybrid RRF (BM25 + Dense)": {
+      "n_eval": 465,
+      "n_claims": 3073,
+      "MRR@1": 0.13548387096774195,
+      "MRR@5": 0.18136200716845877,
+      "Hit@5": 0.2645161290322581
+    },
+    "Hybrid RRF + BGE reranker (final)": {
+      "n_eval": 465,
+      "n_claims": 3073,
+      "MRR@1": 0.12043010752688173,
+      "MRR@5": 0.1735125448028674,
+      "Hit@5": 0.25806451612903225
+    }
+  },
+  "best_epoch": 2,
+  "dev_macro_f1": 0.573,
+  "test_macro_f1": 0.5365
+}
