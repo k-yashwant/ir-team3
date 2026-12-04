@@ -19,8 +19,8 @@ def find_data_file(filename):
     candidates = [
         os.path.join("Topic 2", "English", filename),
         os.path.join("data", filename),
-        os.path.join("..", "fact_checking_project", "data", filename),
-        os.path.join(r"C:\Users\theje\fact_checking_project\data", filename),
+        os.path.join("..", "Topic 2", "English", filename),
+        os.path.join("..", "data", filename),
     ]
     for c in candidates:
         if os.path.exists(c):
@@ -40,8 +40,8 @@ def main():
     y_test = np.array([LABEL2ID[norm_l(g["label"])] for g in test_gold])
 
     R_DIR = "results/roberta_probs"
-    if not os.path.exists(f"{R_DIR}/baseline_roberta_val_probs.npy"):
-        R_DIR = r"C:\Users\theje\fact_checking_project\results"
+    if not os.path.exists(os.path.join(R_DIR, "baseline_roberta_val_probs.npy")):
+        R_DIR = os.path.join("..", "results", "roberta_probs")
 
     p1_v, p1_t = np.load(f"{R_DIR}/baseline_roberta_val_probs.npy"), np.load(f"{R_DIR}/baseline_roberta_test_probs.npy")
     p2_v, p2_t = np.load(f"{R_DIR}/baseline_roberta_on_reranked_val_probs.npy"), np.load(f"{R_DIR}/baseline_roberta_on_reranked_test_probs.npy")
@@ -69,6 +69,7 @@ def main():
     deb_co_t_df = pd.read_csv("predictions/test_deberta_claim_only.csv").sort_values("index")
     deb_co_v_oh = np.eye(3)[[LABEL2ID[norm_l(x)] for x in deb_co_v_df["verdict"]]]
     deb_co_t_oh = np.eye(3)[[LABEL2ID[norm_l(x)] for x in deb_co_t_df["verdict"]]]
+
     b1, b2 = 0.12, 0.08
     w = np.array([1.0, 1.15, 0.95])
 
@@ -77,14 +78,15 @@ def main():
 
     v_preds = [ID2LABEL[int(i)] for i in np.argmax(comb_v, axis=1)]
     t_preds = [ID2LABEL[int(i)] for i in np.argmax(comb_t, axis=1)]
-
     pd.DataFrame({"index": range(len(val_c)), "claim": [c["claim"] for c in val_c], "verdict": v_preds}).to_csv("predictions/dev_predictions.csv", index=False)
-    pd.DataFrame({"index": range(len(test_gold)), "claim": [g["claim"] for g in test_gold], "verdict": t_preds}).to_csv("predictions/test_predictions.csv", index=False)
+    test_out = pd.DataFrame({"index": range(len(test_gold)), "claim": [g["claim"] for g in test_gold], "verdict": t_preds})
+    test_out.to_csv("predictions/test_predictions.csv", index=False)
+    test_out.to_csv("test_predictions.csv", index=False)
 
     print("Cross-Architecture Ensemble Evaluation:")
     print(f"  Dev Macro-F1:  {f1_score(y_val, np.argmax(comb_v, 1), average='macro'):.4f}")
     print(f"  Test Macro-F1: {f1_score(y_test, np.argmax(comb_t, 1), average='macro'):.4f}")
-    print("\nUpdated predictions/dev_predictions.csv and predictions/test_predictions.csv successfully")
+    print("\nUpdated predictions/dev_predictions.csv, predictions/test_predictions.csv, and test_predictions.csv successfully")
 
 if __name__ == "__main__":
     main()
